@@ -1,6 +1,8 @@
 // Run with: npm test
 import assert from 'node:assert/strict';
-import { SAMPLE_CASES, ruleInvestigate, parseComplaint, parseFinding } from '../public/engine.js';
+import { SAMPLE_CASES, ALL_CASES, CLOSED_CASES, HAND_WRITTEN_IDS, SENDER, ruleInvestigate, parseComplaint, parseFinding, toMs, fromMs } from '../public/engine.js';
+import { sla, needsApproval, refundOverdue, metrics, fmtDuration, HOUR } from '../public/ops.js';
+import { createAuditLog, toCsv } from '../public/audit.js';
 
 const expected = {
   'TRC-1042': { action: 'request_credit', stopped_at: 'receiving_bank' },
@@ -9,13 +11,65 @@ const expected = {
   'TRC-1045': { action: 'already_reversed', stopped_at: 'switch' }
 };
 
-for (const c of SAMPLE_CASES) {
+for (const id of HAND_WRITTEN_IDS) {
+  const c = ALL_CASES.find(x => x.id === id);
   const { finding, steps } = ruleInvestigate(c);
-  assert.equal(finding.action, expected[c.id].action, `${c.id} action`);
-  assert.equal(finding.stopped_at, expected[c.id].stopped_at, `${c.id} stopped_at`);
-  assert.ok(steps.length >= 2, `${c.id} used tools`);
-  console.log(`ok  ${c.id}  ${finding.action}`);
+  assert.equal(finding.action, expected[id].action, `${id} action`);
+  assert.equal(finding.stopped_at, expected[id].stopped_at, `${id} stopped_at`);
+  assert.ok(steps.length >= 2, `${id} used tools`);
+  console.log(`ok  ${id}  ${finding.action}`);
 }
+
+// Every generated dispute leads Trace to the answer it was built for.
+for (const c of ALL_CASES) assert.equal(ruleInvestigate(c).finding.action, c.expect, `${c.id} expected ${c.expect}`);
+assert.ok(SAMPLE_CASES.length >= 25 && CLOSED_CASES.length >= 15, 'enough open and closed sample cases');
+assert.equal(new Set(ALL_CASES.map(c => c.id)).size, ALL_CASES.length, 'case IDs are unique');
+assert.equal(new Set(SENDER.map(r => r.ref)).size, SENDER.length, 'ledger refs are unique');
+console.log(`ok  all ${ALL_CASES.length} sample disputes resolve as designed`);
+
+// Time helpers round-trip in Lagos time.
+assert.equal(fromMs(toMs('2026-11-23 14:00:00')), '2026-11-23 14:00:00');
+assert.equal(fmtDuration(26 * HOUR + 5 * 60000), '1d 2h');
+console.log('ok  time helpers');
+
+// Deadlines: 72 hours from the complaint.
+const now = toMs('2026-11-23 14:00:00');
+assert.equal(sla({ received: '2026-11-23 08:10:00', status: 'Open' }, now).level, 'ok');
+assert.equal(sla({ received: '2026-11-20 20:00:00', status: 'Open' }, now).level, 'risk');
+assert.equal(sla({ received: '2026-11-20 10:00:00', status: 'Open' }, now).level, 'breached');
+assert.equal(sla({ received: '2026-11-18 10:00:00', status: 'Resolved', closedMs: toMs('2026-11-19 10:00:00') }, now).level, 'met');
+console.log('ok  deadline rules');
+
+// Maker-checker: refunds and large amounts need a second person.
+assert.equal(needsApproval({ action: 'reverse_to_customer', amount: 5000 }), true);
+assert.equal(needsApproval({ action: 'request_credit', amount: 1000000 }), true);
+assert.equal(needsApproval({ action: 'send_proof_of_credit', amount: 999999 }), false);
+console.log('ok  approval rules');
+
+// A switch failure older than 24 hours with no reversal is flagged.
+const ibrahim = { ...ALL_CASES.find(c => c.id === 'TRC-1043'), status: 'Open' };
+ibrahim.triage = ruleInvestigate(ibrahim);
+assert.ok(refundOverdue(ibrahim, now), 'TRC-1043 refund is overdue');
+const femi = { ...ALL_CASES.find(c => c.id === 'TRC-1045'), status: 'Open' };
+femi.triage = ruleInvestigate(femi);
+assert.equal(refundOverdue(femi, now), null, 'already refunded is not overdue');
+const m = metrics([ibrahim, femi], now);
+assert.equal(m.overdueRefunds, 1);
+assert.equal(m.exposure, 10000);
+console.log('ok  overdue refunds and penalty exposure');
+
+// Audit trail: hash chain detects edits.
+const log = createAuditLog();
+await log.append({ time: 't1', actor: 'A', role: 'r', caseId: 'TRC-1', event: 'Investigated', detail: 'x' });
+await log.append({ time: 't2', actor: 'B', role: 'r', caseId: 'TRC-1', event: 'Approved', detail: 'Reverse ₦5,000' });
+await log.append({ time: 't3', actor: 'A', role: 'r', caseId: 'TRC-2', event: 'Closed', detail: 'y' });
+assert.deepEqual(await log.verify(), { ok: true, count: 3 });
+log.entries[1].detail = 'Reverse ₦9,500,000';
+assert.deepEqual(await log.verify(), { ok: false, count: 3, brokenAt: 2 });
+log.entries[1].detail = 'Reverse ₦5,000';
+assert.equal((await log.verify()).ok, true);
+assert.ok(toCsv([{ seq: 1, detail: '=HYPERLINK("x")', hash: 'h' }]).includes(`"'=HYPERLINK(""x"")"`), 'CSV neutralises formulas');
+console.log('ok  tamper-evident audit trail');
 
 assert.deepEqual(parseComplaint('sent 50k yesterday'), { acct: undefined, amt: 50000 });
 assert.deepEqual(parseComplaint('N120,000 from 0123459902'), { acct: '0123459902', amt: 120000 });
@@ -47,7 +101,7 @@ const script = [
 ];
 let i = 0;
 const fake = { messages: { create: async () => script[i++] } };
-const out = await runAgent(SAMPLE_CASES[0], fake);
+const out = await runAgent(ALL_CASES.find(c => c.id === 'TRC-1042'), fake);
 assert.equal(out.steps.length, 2);
 assert.equal(out.steps[1].result[0].code, '00');
 assert.equal(out.finding.action, 'request_credit');

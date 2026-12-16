@@ -1,41 +1,9 @@
 // Trace engine: sample data, the agent's tools, and the rule-based fallback.
 // Shared by the browser (public/app.js) and the server (api/investigate.js).
-// All names, accounts and banks below are made up for the prototype.
+// The sample records live in data.js. All names, accounts and banks are made up.
 
-export const TODAY = '2026-11-23';
-
-export const SENDER = [
-  { ref: 'KB-88120', account: '0123456781', name: 'Tolu Adebayo', type: 'DEBIT', amount: 50000, time: '2026-11-16 09:14:02', beneficiary: '2045551203', bank: 'Meridian Bank', session: '000013261116091402558810234411', narration: 'Rent Nov' },
-  { ref: 'KB-88131', account: '0123456781', name: 'Tolu Adebayo', type: 'DEBIT', amount: 2500, time: '2026-11-16 12:40:11', beneficiary: '3011220091', bank: 'Palm MFB', session: '000013261116124011558810299102', narration: 'Lunch' },
-  { ref: 'KB-88457', account: '0123459902', name: 'Ibrahim Musa', type: 'DEBIT', amount: 120000, time: '2026-11-18 14:02:37', beneficiary: '3011223344', bank: 'Palm MFB', session: '000013261118140237558810377120', narration: 'Stock payment' },
-  { ref: 'KB-88460', account: '0123459902', name: 'Ibrahim Musa', type: 'DEBIT', amount: 6000, time: '2026-11-18 16:20:05', beneficiary: '2045559012', bank: 'Meridian Bank', session: '000013261118162005558810377199', narration: 'Fuel' },
-  { ref: 'KB-88702', account: '0123467715', name: 'Grace Eze', type: 'DEBIT', amount: 15500, time: '2026-11-20 19:45:03', beneficiary: '4099887766', bank: 'Harbour Bank', session: '000013261120194503558810455015', narration: 'Hair' },
-  { ref: 'KB-88851', account: '0123471120', name: 'Femi Johnson', type: 'DEBIT', amount: 25000, time: '2026-11-21 11:30:44', beneficiary: '2045553310', bank: 'Meridian Bank', session: '000013261121113044558810521025', narration: 'Contribution' },
-  { ref: 'KB-88852', account: '0123471120', name: 'Femi Johnson', type: 'REVERSAL', amount: 25000, time: '2026-11-21 11:31:20', beneficiary: '2045553310', bank: 'Meridian Bank', session: '000013261121113044558810521025', narration: 'RVSL failed NIP' }
-];
-
-export const NIBSS = [
-  { session: '000013261116091402558810234411', from: 'Kora Bank', to: 'Meridian Bank', beneficiary: '2045551203', amount: 50000, time: '2026-11-16 09:14:03', code: '00', desc: 'Approved' },
-  { session: '000013261116124011558810299102', from: 'Kora Bank', to: 'Palm MFB', beneficiary: '3011220091', amount: 2500, time: '2026-11-16 12:40:12', code: '00', desc: 'Approved' },
-  { session: '000013261118140237558810377120', from: 'Kora Bank', to: 'Palm MFB', beneficiary: '3011223344', amount: 120000, time: '2026-11-18 14:02:39', code: '91', desc: 'Beneficiary bank not available' },
-  { session: '000013261118162005558810377199', from: 'Kora Bank', to: 'Meridian Bank', beneficiary: '2045559012', amount: 6000, time: '2026-11-18 16:20:06', code: '00', desc: 'Approved' },
-  { session: '000013261120194503558810455015', from: 'Kora Bank', to: 'Harbour Bank', beneficiary: '4099887766', amount: 15500, time: '2026-11-20 19:45:04', code: '00', desc: 'Approved' },
-  { session: '000013261121113044558810521025', from: 'Kora Bank', to: 'Meridian Bank', beneficiary: '2045553310', amount: 25000, time: '2026-11-21 11:30:46', code: '91', desc: 'Beneficiary bank not available' }
-];
-
-export const RECV = [
-  { bank: 'Meridian Bank', account: '2045551203', name: 'Chinedu Okafor', amount: 50000, time: '2026-11-16 09:14:03', session: '000013261116091402558810234411', status: 'FAILED', note: 'Core banking timeout, credit not posted' },
-  { bank: 'Palm MFB', account: '3011220091', name: 'Mama Put Kitchen', amount: 2500, time: '2026-11-16 12:40:12', session: '000013261116124011558810299102', status: 'POSTED', note: '' },
-  { bank: 'Meridian Bank', account: '2045559012', name: 'Total Fuel Stn', amount: 6000, time: '2026-11-18 16:20:07', session: '000013261118162005558810377199', status: 'POSTED', note: '' },
-  { bank: 'Harbour Bank', account: '4099887766', name: 'Ada Beauty Place', amount: 15500, time: '2026-11-20 19:45:08', session: '000013261120194503558810455015', status: 'POSTED', note: '' }
-];
-
-export const SAMPLE_CASES = [
-  { id: 'TRC-1042', name: 'Tolu Adebayo', account: '0123456781', channel: 'WhatsApp', received: '2026-11-23 08:10', text: 'Good morning. I sent 50k to my landlord Chinedu last Monday morning. My account was debited but he says he never got the money. Please help, I still owe rent.' },
-  { id: 'TRC-1043', name: 'Ibrahim Musa', account: '0123459902', channel: 'Branch', received: '2026-11-23 09:32', text: 'I transferred N120,000 to my supplier at Palm MFB on Tuesday afternoon. It left my account and it is not with him. Nobody has reversed it.' },
-  { id: 'TRC-1044', name: 'Grace Eze', account: '0123467715', channel: 'App', received: '2026-11-23 10:05', text: 'Paid ₦15,500 to my hairdresser on Friday evening, she says it did not come. I want my money back.' },
-  { id: 'TRC-1045', name: 'Femi Johnson', account: '0123471120', channel: 'Call centre', received: '2026-11-23 11:47', text: 'My 25,000 naira transfer on Saturday failed. Where is my money?' }
-];
+import { TODAY, SENDER, NIBSS, RECV, SAMPLE_CASES } from './data.js';
+export { TODAY, DEMO_NOW, SENDER, NIBSS, RECV, SAMPLE_CASES, CLOSED_CASES, ALL_CASES, HAND_WRITTEN_IDS, STAFF, BANKS, SWITCH_FAILURES, toMs, fromMs } from './data.js';
 
 export const naira = n => '₦' + Number(n).toLocaleString('en-NG');
 
